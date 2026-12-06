@@ -1,8 +1,11 @@
 package com.jasonmraz5.expensetracker
 
-import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -47,7 +50,8 @@ class MainActivity : ComponentActivity() {
     var tab by remember { mutableStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<TransactionEntity?>(null) }
-    var dark by remember { mutableStateOf(false) }
+    val preferences = remember { context.getSharedPreferences("perawise_settings", android.content.Context.MODE_PRIVATE) }
+    var dark by remember { mutableStateOf(preferences.getBoolean("dark_theme", false)) }
     val monthKey = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
     val budgets by dao.observeBudgets(monthKey).collectAsState(initial = emptyList())
     val monthItems = transactions.filter { SimpleDateFormat("yyyy-MM", Locale.US).format(Date(it.date)) == monthKey }
@@ -56,12 +60,12 @@ class MainActivity : ComponentActivity() {
     val totalIncome = transactions.filter { it.type == "Income" }.sumOf { it.amount }
     val totalExpense = transactions.filter { it.type == "Expense" }.sumOf { it.amount }
     MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF72D6A5), background = Color(0xFF101713), surface = Color(0xFF19231D)) else lightColorScheme(primary = Green, background = Color(0xFFF5F7F5), surface = Color.White)) {
-        Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("PERAWISE", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp); Text(listOf("Your money, in focus","Transactions","Monthly budgets","Your insights")[tab], fontSize = 23.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground) }; IconButton(onClick = { dark = !dark }) { Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Toggle theme") } } },
+        Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("PERAWISE", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp); Text(listOf("Your money, in focus","Transactions","Monthly budgets","Your insights")[tab], fontSize = 23.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground) }; IconButton(onClick = { dark = !dark; preferences.edit().putBoolean("dark_theme", dark).apply() }) { Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Toggle theme") } } },
             bottomBar = { NavigationBar { listOf(Icons.Default.Home, Icons.Default.ReceiptLong, Icons.Default.Savings, Icons.Default.BarChart).forEachIndexed { i, icon -> NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(listOf("Home","Activity","Budgets","Reports")[i]) }) } } },
             floatingActionButton = { if (tab < 2) FloatingActionButton(onClick = { editing = null; showAdd = true }, containerColor = Green, contentColor = Color.White) { Icon(Icons.Default.Add, "Add transaction") } }
         ) { pad -> Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 18.dp)) {
             when(tab) {
-                0 -> Dashboard(income, expense, transactions.take(5), onAll = { tab = 1 }, onEdit = { editing = it; showAdd = true })
+                0 -> Dashboard(income, expense, monthItems.sortedByDescending { it.date }.take(5), onAll = { tab = 1 }, onEdit = { editing = it; showAdd = true })
                 1 -> ActivityScreen(transactions, onEdit = { editing = it; showAdd = true }, onDelete = { scope.launch { dao.deleteTransaction(it) } })
                 2 -> BudgetScreen(budgets, monthItems, categories.map { it.name }.distinct(), onSave = { c,a -> scope.launch { dao.saveBudget(BudgetEntity(c,monthKey,a)) } }, onAddCategory = { c -> scope.launch { dao.addCategory(CategoryEntity(c,"Expense")) } })
                 3 -> ReportsScreen(income, expense, monthItems)
@@ -85,26 +89,42 @@ class MainActivity : ComponentActivity() {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("All") }
-    val shown = items.filter { (query.isBlank() || it.title.contains(query,true) || it.category.contains(query,true)) && (filter=="All" || it.type==filter) }
+    var pendingDelete by remember { mutableStateOf<TransactionEntity?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { writer ->
+                    writer.write("Date,Type,Title,Category,Amount,Note\n")
+                    items.forEach { row ->
+                        val values = listOf(SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date(row.date)), row.type, row.title, row.category, row.amount.toString(), row.note)
+                        writer.write(values.joinToString(",") { csvCell(it) })
+                        writer.write("\n")
+                    }
+                } ?: error("Could not open the selected file")
+            }.onSuccess { Toast.makeText(context, "CSV exported", Toast.LENGTH_SHORT).show() }
+             .onFailure { Toast.makeText(context, "Export failed: ${it.localizedMessage ?: "unknown error"}", Toast.LENGTH_LONG).show() }
+        }
+    }
+    val shown = items.filter { (query.isBlank() || it.title.contains(query,true) || it.category.contains(query,true) || it.note.contains(query,true)) && (filter=="All" || it.type==filter) }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             OutlinedTextField(query,{query=it},modifier=Modifier.weight(1f),placeholder={Text("Search transactions")},leadingIcon={Icon(Icons.Default.Search,null)},singleLine=true)
-            IconButton(onClick={
-                val csv = buildString {
-                    appendLine("Date,Type,Title,Category,Amount,Note")
-                    items.forEach { row ->
-                        val values = listOf(SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date(row.date)), row.type, row.title, row.category, row.amount.toString(), row.note)
-                        appendLine(values.joinToString(",") { csvCell(it) })
-                    }
-                }
-                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type="text/csv"; putExtra(Intent.EXTRA_SUBJECT,"PeraWise transactions"); putExtra(Intent.EXTRA_TEXT,csv) },"Export transactions"))
-            }) { Icon(Icons.Default.FileDownload,"Export CSV") }
+            IconButton(onClick={ launcher.launch("perawise-transactions.csv") }) { Icon(Icons.Default.FileDownload,"Export CSV") }
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.padding(vertical=12.dp)) {
             listOf("All","Income","Expense").forEach { FilterChip(selected=filter==it,onClick={filter=it},label={Text(it)}) }
         }
         if(shown.isEmpty()) EmptyState("No matching transactions","Try another search or add a transaction.")
-        else LazyColumn(verticalArrangement=Arrangement.spacedBy(4.dp)) { items(shown,key={it.id}) { item -> TransactionRow(item,{onEdit(item)},onDelete={onDelete(item)}) } }
+        else LazyColumn(verticalArrangement=Arrangement.spacedBy(4.dp)) { items(shown,key={it.id}) { item -> TransactionRow(item,{onEdit(item)},onDelete={pendingDelete=item}) } }
+    }
+    pendingDelete?.let { item ->
+        AlertDialog(
+            onDismissRequest={ pendingDelete=null },
+            title={ Text("Delete transaction?") },
+            text={ Text("${item.title} will be permanently removed from this device.") },
+            confirmButton={ TextButton(onClick={ onDelete(item); pendingDelete=null }) { Text("Delete", color=MaterialTheme.colorScheme.error) } },
+            dismissButton={ TextButton(onClick={pendingDelete=null}) { Text("Cancel") } }
+        )
     }
 }
 
