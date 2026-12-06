@@ -1,0 +1,115 @@
+package com.jasonmraz5.expensetracker
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.room.Room
+import com.jasonmraz5.expensetracker.data.*
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.*
+
+private val Ink = Color(0xFF17211D)
+private val Green = Color(0xFF187A55)
+private val Mint = Color(0xFFE5F4EC)
+private val Muted = Color(0xFF7D8982)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState)
+        val dao = FinanceDatabase.get(this).financeDao()
+        setContent { PeraWise(dao) }
+    }
+}
+
+@Composable fun PeraWise(dao: FinanceDao) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val transactions by dao.observeTransactions().collectAsState(initial = emptyList())
+    val categories by dao.observeCategories().collectAsState(initial = emptyList())
+    var tab by remember { mutableStateOf(0) }
+    var showAdd by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<TransactionEntity?>(null) }
+    var dark by remember { mutableStateOf(false) }
+    val monthKey = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
+    val budgets by dao.observeBudgets(monthKey).collectAsState(initial = emptyList())
+    val monthItems = transactions.filter { SimpleDateFormat("yyyy-MM", Locale.US).format(Date(it.date)) == monthKey }
+    val income = monthItems.filter { it.type == "Income" }.sumOf { it.amount }
+    val expense = monthItems.filter { it.type == "Expense" }.sumOf { it.amount }
+    val totalIncome = transactions.filter { it.type == "Income" }.sumOf { it.amount }
+    val totalExpense = transactions.filter { it.type == "Expense" }.sumOf { it.amount }
+    MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF72D6A5), background = Color(0xFF101713), surface = Color(0xFF19231D)) else lightColorScheme(primary = Green, background = Color(0xFFF5F7F5), surface = Color.White)) {
+        Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("PERAWISE", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp); Text(listOf("Your money, in focus","Transactions","Monthly budgets","Your insights")[tab], fontSize = 23.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground) }; IconButton(onClick = { dark = !dark }) { Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Toggle theme") } } },
+            bottomBar = { NavigationBar { listOf(Icons.Default.Home, Icons.Default.ReceiptLong, Icons.Default.Savings, Icons.Default.BarChart).forEachIndexed { i, icon -> NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, null) }, label = { Text(listOf("Home","Activity","Budgets","Reports")[i]) }) } } },
+            floatingActionButton = { if (tab < 2) FloatingActionButton(onClick = { editing = null; showAdd = true }, containerColor = Green, contentColor = Color.White) { Icon(Icons.Default.Add, "Add transaction") } }
+        ) { pad -> Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 18.dp)) {
+            when(tab) {
+                0 -> Dashboard(income, expense, transactions.take(5), onAll = { tab = 1 }, onEdit = { editing = it; showAdd = true })
+                1 -> ActivityScreen(transactions, onEdit = { editing = it; showAdd = true }, onDelete = { scope.launch { dao.deleteTransaction(it) } })
+                2 -> BudgetScreen(budgets, monthItems, categories.map { it.name }.distinct(), onSave = { c,a -> scope.launch { dao.saveBudget(BudgetEntity(c,monthKey,a)) } }, onAddCategory = { c -> scope.launch { dao.addCategory(CategoryEntity(c,"Expense")) } })
+                3 -> ReportsScreen(income, expense, monthItems)
+            }
+        } }
+        if (showAdd) TransactionDialog(editing, categories.map { it.name }, onDismiss = { showAdd = false }, onSave = { item -> scope.launch { if (item.id == 0L) dao.insertTransaction(item) else dao.updateTransaction(item) }; showAdd = false }, onCategory = { name,type -> scope.launch { dao.addCategory(CategoryEntity(name,type)) } })
+    }
+}
+
+@Composable private fun Dashboard(income: Double, expense: Double, recent: List<TransactionEntity>, onAll:()->Unit, onEdit:(TransactionEntity)->Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Surface(shape = RoundedCornerShape(26.dp), color = Color(0xFF173F30), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(22.dp)) { Row(verticalAlignment = Alignment.CenterVertically) { Text("THIS MONTH", color = Color(0xFFB7D9C7), fontSize = 11.sp, letterSpacing = 1.5.sp); Spacer(Modifier.weight(1f)); Icon(Icons.Default.TrendingUp, null, tint = Color(0xFFB7D9C7)) }; Text("₱${money(income-expense)}", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top=8.dp)); Text("Net cash flow", color = Color(0xFFB7D9C7), fontSize = 13.sp); Row(Modifier.fillMaxWidth().padding(top=22.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Metric("Income",income,true,Modifier.weight(1f)); Metric("Expenses",expense,false,Modifier.weight(1f)) } } }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Recent activity", fontSize = 18.sp, fontWeight = FontWeight.Bold); TextButton(onClick=onAll) { Text("See all") } }
+        if (recent.isEmpty()) EmptyState("Nothing here yet","Add your first transaction to see your money at a glance.") else recent.forEach { TransactionRow(it, onClick = { onEdit(it) }) }
+        Text("Your finances stay on this device.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical=12.dp))
+    }
+}
+@Composable private fun Metric(label:String, amount:Double, positive:Boolean, modifier:Modifier=Modifier) { Column(modifier) { Text(label, color=Color(0xFFB7D9C7), fontSize=12.sp); Text("₱${money(amount)}", color=Color.White, fontSize=18.sp, fontWeight=FontWeight.SemiBold) } }
+
+@Composable private fun ActivityScreen(items:List<TransactionEntity>, onEdit:(TransactionEntity)->Unit, onDelete:(TransactionEntity)->Unit) {
+    var query by remember { mutableStateOf("") }; var filter by remember { mutableStateOf("All") }
+    val shown = items.filter { (query.isBlank() || it.title.contains(query,true) || it.category.contains(query,true)) && (filter=="All" || it.type==filter) }
+    Column(Modifier.fillMaxSize()) { OutlinedTextField(query,{query=it},modifier=Modifier.fillMaxWidth(),placeholder={Text("Search transactions")},leadingIcon={Icon(Icons.Default.Search,null)},singleLine=true); Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.padding(vertical=12.dp)) { listOf("All","Income","Expense").forEach { FilterChip(selected=filter==it,onClick={filter=it},label={Text(it)}) } }; if(shown.isEmpty()) EmptyState("No matching transactions","Try another search or add a transaction.") else LazyColumn(verticalArrangement=Arrangement.spacedBy(4.dp)) { items(shown,key={it.id}) { item -> TransactionRow(item,{onEdit(item)},onDelete={onDelete(item)}) } } }
+}
+
+@Composable private fun BudgetScreen(budgets:List<BudgetEntity>, items:List<TransactionEntity>, categories:List<String>, onSave:(String,Double)->Unit, onAddCategory:(String)->Unit) {
+    var category by remember { mutableStateOf("Food") }; var amount by remember { mutableStateOf("") }; var newCategory by remember { mutableStateOf("") }
+    val options = (listOf("Food","Transport","Bills","Shopping","Health","Entertainment","Other") + categories).distinct()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        Text("Set a monthly limit for the categories that matter most.", color=Muted, fontSize=13.sp)
+        Card(shape=RoundedCornerShape(20.dp)) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) { Text("Create a budget",fontWeight=FontWeight.Bold); var expanded by remember { mutableStateOf(false) }; ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=!expanded}) { OutlinedTextField(category,{category=it},Modifier.menuAnchor().fillMaxWidth(),readOnly=true,label={Text("Category")},trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(expanded)}); ExposedDropdownMenu(expanded,{expanded=false}) { options.forEach { DropdownMenuItem(text={Text(it)},onClick={category=it;expanded=false}) } } }; OutlinedTextField(amount,{amount=it},label={Text("Monthly limit (₱)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth()); Button(onClick={amount.toDoubleOrNull()?.takeIf{it>0}?.let{onSave(category,it);amount=""}},modifier=Modifier.fillMaxWidth()) { Text("Save budget") } } }
+        budgets.forEach { b -> val spent=items.filter{it.type=="Expense" && it.category==b.category}.sumOf{it.amount}; val ratio=(spent/b.amount).toFloat().coerceIn(0f,1f); Card(shape=RoundedCornerShape(18.dp)) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) { Row { Text(b.category,fontWeight=FontWeight.SemiBold); Spacer(Modifier.weight(1f)); Text("${(ratio*100).toInt()}%",color=Green,fontWeight=FontWeight.Bold) }; LinearProgressIndicator(progress={ratio},modifier=Modifier.fillMaxWidth().height(8.dp),color=if(spent>b.amount) Color(0xFFD65B55) else Green,trackColor=Mint); Text("₱${money(spent)} of ₱${money(b.amount)}",color=Muted,fontSize=12.sp) } } }
+        Card(shape=RoundedCornerShape(18.dp)) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) { Text("Add a custom category",fontWeight=FontWeight.Bold); OutlinedTextField(newCategory,{newCategory=it},modifier=Modifier.fillMaxWidth(),label={Text("Category name")},singleLine=true); OutlinedButton(onClick={if(newCategory.isNotBlank()){onAddCategory(newCategory.trim());newCategory=""}},modifier=Modifier.fillMaxWidth()) { Text("Add category") } } }
+    }
+}
+
+@Composable private fun ReportsScreen(income:Double,expense:Double,items:List<TransactionEntity>) {
+    val groups=items.filter{it.type=="Expense"}.groupBy{it.category}.mapValues{e->e.value.sumOf{it.amount}}.toList().sortedByDescending{it.second}; val max=groups.maxOfOrNull{it.second}?.coerceAtLeast(1.0)?:1.0
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(16.dp)) { Card(shape=RoundedCornerShape(22.dp)) { Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) { Text("Monthly overview",fontWeight=FontWeight.Bold,fontSize=18.sp); ReportLine("Income",income,Green); ReportLine("Expenses",expense,Color(0xFFD66B5F)); Divider(); ReportLine("Net",income-expense,Ink) } }; Text("Spending by category",fontWeight=FontWeight.Bold,fontSize=18.sp); if(groups.isEmpty()) EmptyState("No spending to report","Your expense breakdown will appear here.") else groups.forEach { (name,value) -> Column(verticalArrangement=Arrangement.spacedBy(6.dp)) { Row { Text(name,fontWeight=FontWeight.Medium); Spacer(Modifier.weight(1f)); Text("₱${money(value)}",color=Muted) }; LinearProgressIndicator(progress={(value/max).toFloat()},modifier=Modifier.fillMaxWidth().height(9.dp),color=Green,trackColor=Mint) } }; Text("Reports reflect the current month.",color=Muted,fontSize=12.sp) }
+}
+@Composable private fun ReportLine(label:String,value:Double,color:Color) { Row(verticalAlignment=Alignment.CenterVertically) { Text(label,color=Muted); Spacer(Modifier.weight(1f)); Text("₱${money(value)}",fontWeight=FontWeight.Bold,color=color) } }
+
+@Composable private fun TransactionRow(item:TransactionEntity,onClick:()->Unit,onDelete:(()->Unit)?=null) { Row(Modifier.fillMaxWidth().clickable(onClick=onClick).padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically) { Surface(shape=CircleShape,color=if(item.type=="Income") Mint else Color(0xFFFFEFEB),modifier=Modifier.size(42.dp)) { Box(contentAlignment=Alignment.Center) { Icon(if(item.type=="Income") Icons.Default.SouthWest else Icons.Default.NorthEast,null,tint=if(item.type=="Income") Green else Color(0xFFC45C50)) } }; Column(Modifier.weight(1f).padding(start=12.dp)) { Text(item.title,fontWeight=FontWeight.SemiBold); Text("${item.category} · ${SimpleDateFormat("MMM d",Locale.getDefault()).format(Date(item.date))}",fontSize=12.sp,color=Muted) }; Text("${if(item.type=="Income") "+" else "−"}₱${money(item.amount)}",fontWeight=FontWeight.Bold,color=if(item.type=="Income") Green else MaterialTheme.colorScheme.onSurface); if(onDelete!=null) IconButton(onClick=onDelete) { Icon(Icons.Default.DeleteOutline,"Delete",tint=Muted) } } }
+@Composable private fun EmptyState(title:String,subtitle:String) { Column(Modifier.fillMaxWidth().padding(vertical=36.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) { Icon(Icons.Default.Inbox,null,tint=Muted,modifier=Modifier.size(36.dp)); Text(title,fontWeight=FontWeight.SemiBold); Text(subtitle,color=Muted,fontSize=13.sp) } }
+
+@Composable private fun TransactionDialog(existing:TransactionEntity?,categories:List<String>,onDismiss:()->Unit,onSave:(TransactionEntity)->Unit,onCategory:(String,String)->Unit) {
+    var title by remember { mutableStateOf(existing?.title?:"") }; var amount by remember { mutableStateOf(existing?.amount?.toString()?:"") }; var type by remember { mutableStateOf(existing?.type?:"Expense") }; var category by remember { mutableStateOf(existing?.category?:"Food") }; var note by remember { mutableStateOf(existing?.note?:"") }; var custom by remember { mutableStateOf("") }; var expanded by remember { mutableStateOf(false) }
+    val options=(if(type=="Expense") listOf("Food","Transport","Bills","Shopping","Health","Entertainment","Other") else listOf("Salary","Business","Gift","Other"))+categories
+    AlertDialog(onDismissRequest=onDismiss,title={Text(if(existing==null)"New transaction" else "Edit transaction",fontWeight=FontWeight.Bold)},text={ Column(verticalArrangement=Arrangement.spacedBy(10.dp)) { Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { FilterChip(selected=type=="Expense",onClick={type="Expense";category="Food"},label={Text("Expense")}); FilterChip(selected=type=="Income",onClick={type="Income";category="Salary"},label={Text("Income")}) }; OutlinedTextField(title,{title=it},label={Text("Title")},singleLine=true,modifier=Modifier.fillMaxWidth()); OutlinedTextField(amount,{amount=it},label={Text("Amount (₱)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth()); ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=!expanded}) { OutlinedTextField(category,{category=it},Modifier.menuAnchor().fillMaxWidth(),readOnly=true,label={Text("Category")},trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(expanded)}); ExposedDropdownMenu(expanded,{expanded=false}) { options.distinct().forEach{DropdownMenuItem(text={Text(it)},onClick={category=it;expanded=false})} } }; OutlinedTextField(note,{note=it},label={Text("Note (optional)")},modifier=Modifier.fillMaxWidth()) } },confirmButton={TextButton(onClick={val value=amount.toDoubleOrNull(); if(title.isNotBlank()&&value!=null&&value>0) onSave(TransactionEntity(id=existing?.id?:0,title=title.trim(),amount=value,type=type,category=category,note=note,date=existing?.date?:System.currentTimeMillis()))}) { Text("Save") }},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+}
+private fun money(value:Double)=String.format(Locale.US,"%,.2f",value)
