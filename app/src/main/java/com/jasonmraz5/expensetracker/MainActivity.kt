@@ -82,12 +82,34 @@ class MainActivity : ComponentActivity() {
 @Composable private fun Metric(label:String, amount:Double, positive:Boolean, modifier:Modifier=Modifier) { Column(modifier) { Text(label, color=Color(0xFFB7D9C7), fontSize=12.sp); Text("₱${money(amount)}", color=Color.White, fontSize=18.sp, fontWeight=FontWeight.SemiBold) } }
 
 @Composable private fun ActivityScreen(items:List<TransactionEntity>, onEdit:(TransactionEntity)->Unit, onDelete:(TransactionEntity)->Unit) {
-    var query by remember { mutableStateOf("") }; var filter by remember { mutableStateOf("All") }
+    val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("All") }
     val shown = items.filter { (query.isBlank() || it.title.contains(query,true) || it.category.contains(query,true)) && (filter=="All" || it.type==filter) }
-    Column(Modifier.fillMaxSize()) { Row(verticalAlignment=Alignment.CenterVertically) { OutlinedTextField(query,{query=it},modifier=Modifier.weight(1f),placeholder={Text("Search transactions")},leadingIcon={Icon(Icons.Default.Search,null)},singleLine=true); IconButton(onClick={ val csv = buildString { append("Date,Type,Title,Category,Amount,Note\\n"); items.forEach { row -> append("\\\"${SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date(row.date))}\\\",${row.type},\\\"${row.title.replace("\\\"","\\\"\\\"")}\\\",${row.category},${row.amount},\\\"${row.note.replace("\\\"","\\\"\\\"")}\\\"\\n") } }; context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type="text/csv"; putExtra(Intent.EXTRA_SUBJECT,"PeraWise transactions"); putExtra(Intent.EXTRA_TEXT,csv) },"Export transactions")) }) { Icon(Icons.Default.FileDownload,"Export CSV") } }; Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.padding(vertical=12.dp)) { listOf("All","Income","Expense").forEach { FilterChip(selected=filter==it,onClick={filter=it},label={Text(it)}) } }; if(shown.isEmpty()) EmptyState("No matching transactions","Try another search or add a transaction.") else LazyColumn(verticalArrangement=Arrangement.spacedBy(4.dp)) { items(shown,key={it.id}) { item -> TransactionRow(item,{onEdit(item)},onDelete={onDelete(item)}) } } }
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            OutlinedTextField(query,{query=it},modifier=Modifier.weight(1f),placeholder={Text("Search transactions")},leadingIcon={Icon(Icons.Default.Search,null)},singleLine=true)
+            IconButton(onClick={
+                val csv = buildString {
+                    appendLine("Date,Type,Title,Category,Amount,Note")
+                    items.forEach { row ->
+                        val values = listOf(SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date(row.date)), row.type, row.title, row.category, row.amount.toString(), row.note)
+                        appendLine(values.joinToString(",") { csvCell(it) })
+                    }
+                }
+                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type="text/csv"; putExtra(Intent.EXTRA_SUBJECT,"PeraWise transactions"); putExtra(Intent.EXTRA_TEXT,csv) },"Export transactions"))
+            }) { Icon(Icons.Default.FileDownload,"Export CSV") }
+        }
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.padding(vertical=12.dp)) {
+            listOf("All","Income","Expense").forEach { FilterChip(selected=filter==it,onClick={filter=it},label={Text(it)}) }
+        }
+        if(shown.isEmpty()) EmptyState("No matching transactions","Try another search or add a transaction.")
+        else LazyColumn(verticalArrangement=Arrangement.spacedBy(4.dp)) { items(shown,key={it.id}) { item -> TransactionRow(item,{onEdit(item)},onDelete={onDelete(item)}) } }
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)\n@Composable private fun BudgetScreen(budgets:List<BudgetEntity>, items:List<TransactionEntity>, categories:List<String>, onSave:(String,Double)->Unit, onAddCategory:(String)->Unit) {
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun BudgetScreen(budgets:List<BudgetEntity>, items:List<TransactionEntity>, categories:List<String>, onSave:(String,Double)->Unit, onAddCategory:(String)->Unit) {
     var category by remember { mutableStateOf("Food") }; var amount by remember { mutableStateOf("") }; var newCategory by remember { mutableStateOf("") }
     val options = (listOf("Food","Transport","Bills","Shopping","Health","Entertainment","Other") + categories).distinct()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(14.dp)) {
@@ -112,4 +134,5 @@ class MainActivity : ComponentActivity() {
     val options=(if(type=="Expense") listOf("Food","Transport","Bills","Shopping","Health","Entertainment","Other") else listOf("Salary","Business","Gift","Other"))+categories
     AlertDialog(onDismissRequest=onDismiss,title={Text(if(existing==null)"New transaction" else "Edit transaction",fontWeight=FontWeight.Bold)},text={ Column(verticalArrangement=Arrangement.spacedBy(10.dp)) { Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { FilterChip(selected=type=="Expense",onClick={type="Expense";category="Food"},label={Text("Expense")}); FilterChip(selected=type=="Income",onClick={type="Income";category="Salary"},label={Text("Income")}) }; OutlinedTextField(title,{title=it},label={Text("Title")},singleLine=true,modifier=Modifier.fillMaxWidth()); OutlinedTextField(amount,{amount=it},label={Text("Amount (₱)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth()); ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=!expanded}) { OutlinedTextField(category,{category=it},Modifier.menuAnchor().fillMaxWidth(),readOnly=true,label={Text("Category")},trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(expanded)}); ExposedDropdownMenu(expanded,{expanded=false}) { options.distinct().forEach{DropdownMenuItem(text={Text(it)},onClick={category=it;expanded=false})} } }; OutlinedTextField(note,{note=it},label={Text("Note (optional)")},modifier=Modifier.fillMaxWidth()) } },confirmButton={TextButton(onClick={val value=amount.toDoubleOrNull(); if(title.isNotBlank()&&value!=null&&value>0) onSave(TransactionEntity(id=existing?.id?:0,title=title.trim(),amount=value,type=type,category=category,note=note,date=existing?.date?:System.currentTimeMillis()))}) { Text("Save") }},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
 }
+private fun csvCell(value:String) = "\"" + value.replace("\"","\"\"") + "\""
 private fun money(value:Double)=String.format(Locale.US,"%,.2f",value)
