@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     var tab by remember { mutableStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<TransactionEntity?>(null) }
+    var pendingRestore by remember { mutableStateOf<FinanceBackup?>(null) }
     val preferences = remember { context.getSharedPreferences("perawise_settings", android.content.Context.MODE_PRIVATE) }
     var dark by remember { mutableStateOf(preferences.getBoolean("dark_theme", false)) }
     val monthKey = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
@@ -67,9 +68,8 @@ class MainActivity : ComponentActivity() {
         if (uri != null) scope.launch {
             runCatching {
                 val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Could not read backup file")
-                val backup = parseBackupJson(json)
-                dao.restoreBackup(backup.transactions, backup.budgets, backup.categories)
-            }.onSuccess { Toast.makeText(context, "Backup restored", Toast.LENGTH_LONG).show() }
+                parseBackupJson(json)
+            }.onSuccess { pendingRestore = it }
              .onFailure { Toast.makeText(context, "Restore failed: ${it.localizedMessage ?: "invalid backup"}", Toast.LENGTH_LONG).show() }
         }
     }
@@ -89,6 +89,22 @@ class MainActivity : ComponentActivity() {
             }
         } }
         if (showAdd) TransactionDialog(editing, categories.map { it.name }, onDismiss = { showAdd = false }, onSave = { item -> scope.launch { if (item.id == 0L) dao.insertTransaction(item) else dao.updateTransaction(item) }; showAdd = false }, onCategory = { name,type -> scope.launch { dao.addCategory(CategoryEntity(name,type)) } })
+        pendingRestore?.let { backup ->
+            AlertDialog(
+                onDismissRequest = { pendingRestore = null },
+                title = { Text("Restore this backup?") },
+                text = { Text("This replaces all current transactions, budgets, and custom categories on this device with the backup data.") },
+                confirmButton = { TextButton(onClick = {
+                    scope.launch {
+                        runCatching { dao.restoreBackup(backup.transactions, backup.budgets, backup.categories) }
+                            .onSuccess { Toast.makeText(context, "Backup restored", Toast.LENGTH_LONG).show() }
+                            .onFailure { Toast.makeText(context, "Restore failed: ${it.localizedMessage ?: "unknown error"}", Toast.LENGTH_LONG).show() }
+                    }
+                    pendingRestore = null
+                }) { Text("Restore", color = MaterialTheme.colorScheme.error) } },
+                dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } }
+            )
+        }
     }
 }
 
