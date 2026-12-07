@@ -20,6 +20,7 @@ data class CategoryEntity(val name: String, val type: String)
     @Delete suspend fun deleteTransaction(item: TransactionEntity)
     @Query("SELECT * FROM budgets WHERE monthKey = :month") fun observeBudgets(month: String): Flow<List<BudgetEntity>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveBudget(item: BudgetEntity)
+    @Delete suspend fun deleteBudget(item: BudgetEntity)
     @Query("SELECT * FROM categories ORDER BY name") fun observeCategories(): Flow<List<CategoryEntity>>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addCategory(item: CategoryEntity)
 }
