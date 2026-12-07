@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
@@ -180,10 +183,56 @@ class MainActivity : ComponentActivity() {
     pendingDelete?.let { budget -> AlertDialog(onDismissRequest={pendingDelete=null},title={Text("Delete ${budget.category} budget?")},text={Text("This removes the monthly limit. Your transactions will not be affected.")},confirmButton={TextButton(onClick={onDeleteBudget(budget);pendingDelete=null}){Text("Delete",color=MaterialTheme.colorScheme.error)}},dismissButton={TextButton(onClick={pendingDelete=null}){Text("Cancel")}}) }
 }
 
+private val ChartPalette = listOf(Color(0xFF187A55), Color(0xFF4D9B82), Color(0xFF83BFA4), Color(0xFFE0A458), Color(0xFFCB756A), Color(0xFF7187B8), Color(0xFF9B82B8))
+
 @Composable private fun ReportsScreen(income:Double,expense:Double,items:List<TransactionEntity>) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val groups=items.filter{it.type=="Expense"}.groupBy{it.category}.mapValues{e->e.value.sumOf{it.amount}}.toList().sortedByDescending{it.second}; val max=groups.maxOfOrNull{it.second}?.coerceAtLeast(1.0)?:1.0
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(16.dp)) { Card(shape=RoundedCornerShape(22.dp)) { Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) { Text("Monthly overview",fontWeight=FontWeight.Bold,fontSize=18.sp); ReportLine("Income",income,Green); ReportLine("Expenses",expense,Color(0xFFD66B5F)); Divider(); ReportLine("Net",income-expense,MaterialTheme.colorScheme.onSurface) } }; Text("Spending by category",fontWeight=FontWeight.Bold,fontSize=18.sp); if(groups.isEmpty()) EmptyState("No spending to report","Your expense breakdown will appear here.") else groups.forEach { (name,value) -> Column(verticalArrangement=Arrangement.spacedBy(6.dp)) { Row { Text(name,fontWeight=FontWeight.Medium); Spacer(Modifier.weight(1f)); Text("₱${money(value)}",color=muted) }; LinearProgressIndicator(progress={(value/max).toFloat()},modifier=Modifier.fillMaxWidth().height(9.dp),color=MaterialTheme.colorScheme.primary,trackColor=MaterialTheme.colorScheme.surfaceVariant) } }; Text("Reports reflect the current month.",color=muted,fontSize=12.sp) }
+    val groups=items.filter{it.type=="Expense"}.groupBy{it.category}.mapValues{e->e.value.sumOf{it.amount}}.toList().sortedByDescending{it.second}
+    val total=groups.sumOf{it.second}
+    val max=groups.maxOfOrNull{it.second}?.coerceAtLeast(1.0)?:1.0
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+        Card(shape=RoundedCornerShape(22.dp)) {
+            Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                Text("Monthly overview",fontWeight=FontWeight.Bold,fontSize=18.sp)
+                ReportLine("Income",income,MaterialTheme.colorScheme.primary)
+                ReportLine("Expenses",expense,MaterialTheme.colorScheme.error)
+                HorizontalDivider()
+                ReportLine("Net",income-expense,MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        Text("Spending by category",fontWeight=FontWeight.Bold,fontSize=18.sp)
+        if(groups.isEmpty()) EmptyState("No spending to report","Your expense breakdown will appear here.")
+        else {
+            Card(shape=RoundedCornerShape(22.dp)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.size(184.dp),contentAlignment=Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize().padding(12.dp)) {
+                            var angle=-90f
+                            groups.forEachIndexed { index, entry ->
+                                val sweep=(entry.second/total*360.0).toFloat()
+                                drawArc(color=ChartPalette[index%ChartPalette.size],startAngle=angle,sweepAngle=(sweep-2f).coerceAtLeast(0.5f),useCenter=false,style=Stroke(width=22.dp.toPx(),cap=StrokeCap.Round))
+                                angle+=sweep
+                            }
+                        }
+                        Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                            Text("TOTAL SPENT",fontSize=10.sp,color=muted,letterSpacing=1.sp)
+                            Text("₱${money(total)}",fontSize=20.sp,fontWeight=FontWeight.Bold)
+                        }
+                    }
+                    groups.forEachIndexed { index, entry ->
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Surface(shape=CircleShape,color=ChartPalette[index%ChartPalette.size],modifier=Modifier.size(10.dp)) {}
+                            Text(entry.first,modifier=Modifier.weight(1f).padding(start=10.dp),fontWeight=FontWeight.Medium)
+                            Text("${(entry.second/total*100).toInt()}%",color=muted,fontSize=12.sp,modifier=Modifier.padding(end=12.dp))
+                            Text("₱${money(entry.second)}",fontWeight=FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            Text("Spending distribution for this month.",color=muted,fontSize=12.sp)
+        }
+        Text("Reports reflect the current month.",color=muted,fontSize=12.sp)
+    }
 }
 @Composable private fun ReportLine(label:String,value:Double,color:Color) { Row(verticalAlignment=Alignment.CenterVertically) { Text(label,color=MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.weight(1f)); Text("₱${money(value)}",fontWeight=FontWeight.Bold,color=color) } }
 
