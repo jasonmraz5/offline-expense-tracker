@@ -29,6 +29,8 @@ import com.jasonmraz5.expensetracker.data.*
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Green = Color(0xFF187A55)
 private val Mint = Color(0xFFE5F4EC)
@@ -52,6 +54,25 @@ class MainActivity : ComponentActivity() {
     var dark by remember { mutableStateOf(preferences.getBoolean("dark_theme", false)) }
     val monthKey = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
     val budgets by dao.observeBudgets(monthKey).collectAsState(initial = emptyList())
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            runCatching {
+                val json = createBackupJson(transactions, dao.getAllBudgets(), categories)
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json) } ?: error("Could not write backup file")
+            }.onSuccess { Toast.makeText(context, "Backup saved", Toast.LENGTH_SHORT).show() }
+             .onFailure { Toast.makeText(context, "Backup failed: ${it.localizedMessage ?: "unknown error"}", Toast.LENGTH_LONG).show() }
+        }
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            runCatching {
+                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Could not read backup file")
+                val backup = parseBackupJson(json)
+                dao.restoreBackup(backup.transactions, backup.budgets, backup.categories)
+            }.onSuccess { Toast.makeText(context, "Backup restored", Toast.LENGTH_LONG).show() }
+             .onFailure { Toast.makeText(context, "Restore failed: ${it.localizedMessage ?: "invalid backup"}", Toast.LENGTH_LONG).show() }
+        }
+    }
     val monthItems = transactions.filter { SimpleDateFormat("yyyy-MM", Locale.US).format(Date(it.date)) == monthKey }
     val income = monthItems.filter { it.type == "Income" }.sumOf { it.amount }
     val expense = monthItems.filter { it.type == "Expense" }.sumOf { it.amount }
@@ -62,7 +83,7 @@ class MainActivity : ComponentActivity() {
         ) { pad -> Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 18.dp)) {
             when(tab) {
                 0 -> Dashboard(income, expense, monthItems.sortedByDescending { it.date }.take(5), onAll = { tab = 1 }, onEdit = { editing = it; showAdd = true })
-                1 -> ActivityScreen(transactions, onEdit = { editing = it; showAdd = true }, onDelete = { scope.launch { dao.deleteTransaction(it) } })
+                1 -> ActivityScreen(transactions, onEdit = { editing = it; showAdd = true }, onDelete = { scope.launch { dao.deleteTransaction(it) } }, onBackup = { backupLauncher.launch("perawise-backup.json") }, onRestore = { restoreLauncher.launch(arrayOf("application/json", "text/json", "application/octet-stream")) })
                 2 -> BudgetScreen(budgets, monthItems, categories.filter { it.type=="Expense" }.map { it.name }.distinct(), onSave = { c,a -> scope.launch { dao.saveBudget(BudgetEntity(c,monthKey,a)) } }, onDeleteBudget = { b -> scope.launch { dao.deleteBudget(b) } }, onAddCategory = { c -> scope.launch { dao.addCategory(CategoryEntity(c,"Expense")) } })
                 3 -> ReportsScreen(income, expense, monthItems)
             }
@@ -82,7 +103,7 @@ class MainActivity : ComponentActivity() {
 }
 @Composable private fun Metric(label:String, amount:Double, positive:Boolean, modifier:Modifier=Modifier) { Column(modifier) { Text(label, color=Color(0xFFB7D9C7), fontSize=12.sp); Text("₱${money(amount)}", color=Color.White, fontSize=18.sp, fontWeight=FontWeight.SemiBold) } }
 
-@Composable private fun ActivityScreen(items:List<TransactionEntity>, onEdit:(TransactionEntity)->Unit, onDelete:(TransactionEntity)->Unit) {
+@Composable private fun ActivityScreen(items:List<TransactionEntity>, onEdit:(TransactionEntity)->Unit, onDelete:(TransactionEntity)->Unit, onBackup:()->Unit, onRestore:()->Unit) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("All") }
@@ -108,8 +129,12 @@ class MainActivity : ComponentActivity() {
             OutlinedTextField(query,{query=it},modifier=Modifier.weight(1f),placeholder={Text("Search transactions")},leadingIcon={Icon(Icons.Default.Search,null)},singleLine=true)
             IconButton(onClick={ launcher.launch("perawise-transactions.csv") }) { Icon(Icons.Default.FileDownload,"Export CSV") }
         }
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.padding(vertical=12.dp)) {
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.padding(vertical=8.dp)) {
             listOf("All","Income","Expense").forEach { FilterChip(selected=filter==it,onClick={filter=it},label={Text(it)}) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick=onBackup, modifier=Modifier.weight(1f)) { Icon(Icons.Default.Backup, null); Spacer(Modifier.width(6.dp)); Text("Backup") }
+            OutlinedButton(onClick=onRestore, modifier=Modifier.weight(1f)) { Icon(Icons.Default.Restore, null); Spacer(Modifier.width(6.dp)); Text("Restore") }
         }
         if(shown.isEmpty()) EmptyState("No matching transactions","Try another search or add a transaction.")
         else LazyColumn(verticalArrangement=Arrangement.spacedBy(4.dp)) { items(shown,key={it.id}) { item -> TransactionRow(item,{onEdit(item)},onDelete={pendingDelete=item}) } }
@@ -155,5 +180,49 @@ class MainActivity : ComponentActivity() {
     val options=(if(type=="Expense") listOf("Food","Transport","Bills","Shopping","Health","Entertainment","Other") else listOf("Salary","Business","Gift","Other"))+categories
     AlertDialog(onDismissRequest=onDismiss,title={Text(if(existing==null)"New transaction" else "Edit transaction",fontWeight=FontWeight.Bold)},text={ Column(verticalArrangement=Arrangement.spacedBy(10.dp)) { Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { FilterChip(selected=type=="Expense",onClick={type="Expense";category="Food"},label={Text("Expense")}); FilterChip(selected=type=="Income",onClick={type="Income";category="Salary"},label={Text("Income")}) }; OutlinedTextField(title,{title=it},label={Text("Title")},singleLine=true,modifier=Modifier.fillMaxWidth()); OutlinedTextField(amount,{amount=it;validationMessage=null},label={Text("Amount (₱)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true,modifier=Modifier.fillMaxWidth()); validationMessage?.let { Text(it,color=MaterialTheme.colorScheme.error,fontSize=12.sp) }; ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=!expanded}) { OutlinedTextField(category,{category=it},Modifier.menuAnchor().fillMaxWidth(),readOnly=true,label={Text("Category")},trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(expanded)}); ExposedDropdownMenu(expanded,{expanded=false}) { options.distinct().forEach{DropdownMenuItem(text={Text(it)},onClick={category=it;expanded=false})} } }; OutlinedTextField(note,{note=it},label={Text("Note (optional)")},modifier=Modifier.fillMaxWidth()) } },confirmButton={TextButton(onClick={val value=amount.trim().replace(",","").toDoubleOrNull(); validationMessage=when { title.isBlank() -> "Enter a title."; value==null || !value.isFinite() || value<=0 -> "Enter an amount greater than ₱0."; else -> null }; if(validationMessage==null && value!=null) onSave(TransactionEntity(id=existing?.id?:0,title=title.trim(),amount=value,type=type,category=category,note=note,date=existing?.date?:System.currentTimeMillis()))}) { Text("Save") }},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
 }
+private data class FinanceBackup(val transactions: List<TransactionEntity>, val budgets: List<BudgetEntity>, val categories: List<CategoryEntity>)
+
+private fun createBackupJson(transactions: List<TransactionEntity>, budgets: List<BudgetEntity>, categories: List<CategoryEntity>): String {
+    val root = JSONObject().put("format", "perawise-backup").put("version", 1)
+    root.put("transactions", JSONArray().apply { transactions.forEach { item ->
+        put(JSONObject().put("id", item.id).put("title", item.title).put("amount", item.amount).put("type", item.type).put("category", item.category).put("note", item.note).put("date", item.date))
+    } })
+    root.put("budgets", JSONArray().apply { budgets.forEach { item ->
+        put(JSONObject().put("category", item.category).put("monthKey", item.monthKey).put("amount", item.amount))
+    } })
+    root.put("categories", JSONArray().apply { categories.forEach { item ->
+        put(JSONObject().put("name", item.name).put("type", item.type))
+    } })
+    return root.toString(2)
+}
+
+private fun parseBackupJson(source: String): FinanceBackup {
+    val root = JSONObject(source)
+    require(root.optString("format") == "perawise-backup" && root.optInt("version") == 1) { "Unsupported backup file" }
+    val transactionsJson = root.getJSONArray("transactions")
+    val budgetsJson = root.getJSONArray("budgets")
+    val categoriesJson = root.getJSONArray("categories")
+    val transactions = (0 until transactionsJson.length()).map { index ->
+        val item = transactionsJson.getJSONObject(index)
+        val amount = item.getDouble("amount")
+        val type = item.getString("type")
+        require(amount.isFinite() && amount > 0 && (type == "Income" || type == "Expense")) { "Invalid transaction in backup" }
+        TransactionEntity(item.getLong("id"), item.getString("title"), amount, type, item.getString("category"), item.optString("note"), item.getLong("date"))
+    }
+    val budgets = (0 until budgetsJson.length()).map { index ->
+        val item = budgetsJson.getJSONObject(index)
+        val amount = item.getDouble("amount")
+        require(amount.isFinite() && amount > 0 && item.getString("monthKey").matches(Regex("\\d{4}-\\d{2}"))) { "Invalid budget in backup" }
+        BudgetEntity(item.getString("category"), item.getString("monthKey"), amount)
+    }
+    val categories = (0 until categoriesJson.length()).map { index ->
+        val item = categoriesJson.getJSONObject(index)
+        val type = item.getString("type")
+        require(type == "Income" || type == "Expense") { "Invalid category in backup" }
+        CategoryEntity(item.getString("name"), type)
+    }
+    return FinanceBackup(transactions, budgets, categories)
+}
+
 private fun csvCell(value:String) = "\"" + value.replace("\"","\"\"") + "\""
 private fun money(value:Double)=String.format(Locale.US,"%,.2f",value)
