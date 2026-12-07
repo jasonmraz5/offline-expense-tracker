@@ -32,7 +32,6 @@ import java.util.*
 
 private val Green = Color(0xFF187A55)
 private val Mint = Color(0xFFE5F4EC)
-private val Muted = Color(0xFF7D8982)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState)
@@ -73,11 +72,12 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable private fun Dashboard(income: Double, expense: Double, recent: List<TransactionEntity>, onAll:()->Unit, onEdit:(TransactionEntity)->Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Surface(shape = RoundedCornerShape(26.dp), color = Color(0xFF173F30), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(22.dp)) { Row(verticalAlignment = Alignment.CenterVertically) { Text("THIS MONTH", color = Color(0xFFB7D9C7), fontSize = 11.sp, letterSpacing = 1.5.sp); Spacer(Modifier.weight(1f)); Icon(Icons.Default.TrendingUp, null, tint = Color(0xFFB7D9C7)) }; Text("₱${money(income-expense)}", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top=8.dp)); Text("Net cash flow", color = Color(0xFFB7D9C7), fontSize = 13.sp); Row(Modifier.fillMaxWidth().padding(top=22.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Metric("Income",income,true,Modifier.weight(1f)); Metric("Expenses",expense,false,Modifier.weight(1f)) } } }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Recent activity", fontSize = 18.sp, fontWeight = FontWeight.Bold); TextButton(onClick=onAll) { Text("See all") } }
         if (recent.isEmpty()) EmptyState("Nothing here yet","Add your first transaction to see your money at a glance.") else recent.forEach { TransactionRow(it, onClick = { onEdit(it) }) }
-        Text("Your finances stay on this device.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical=12.dp))
+        Text("Your finances stay on this device.", color = muted, fontSize = 12.sp, modifier = Modifier.padding(vertical=12.dp))
     }
 }
 @Composable private fun Metric(label:String, amount:Double, positive:Boolean, modifier:Modifier=Modifier) { Column(modifier) { Text(label, color=Color(0xFFB7D9C7), fontSize=12.sp); Text("₱${money(amount)}", color=Color.White, fontSize=18.sp, fontWeight=FontWeight.SemiBold) } }
@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun ReportLine(label:String,value:Double,color:Color) { Row(verticalAlignment=Alignment.CenterVertically) { Text(label,color=MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.weight(1f)); Text("₱${money(value)}",fontWeight=FontWeight.Bold,color=color) } }
 
 @Composable private fun TransactionRow(item:TransactionEntity,onClick:()->Unit,onDelete:(()->Unit)?=null) { Row(Modifier.fillMaxWidth().clickable(onClick=onClick).padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically) { Surface(shape=CircleShape,color=if(item.type=="Income") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,modifier=Modifier.size(42.dp)) { Box(contentAlignment=Alignment.Center) { Icon(if(item.type=="Income") Icons.Default.SouthWest else Icons.Default.NorthEast,null,tint=if(item.type=="Income") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) } }; Column(Modifier.weight(1f).padding(start=12.dp)) { Text(item.title,fontWeight=FontWeight.SemiBold); Text("${item.category} · ${SimpleDateFormat("MMM d",Locale.getDefault()).format(Date(item.date))}",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) }; Text("${if(item.type=="Income") "+" else "−"}₱${money(item.amount)}",fontWeight=FontWeight.Bold,color=if(item.type=="Income") Green else MaterialTheme.colorScheme.onSurface); if(onDelete!=null) IconButton(onClick=onDelete) { Icon(Icons.Default.DeleteOutline,"Delete",tint=MaterialTheme.colorScheme.onSurfaceVariant) } } }
-@Composable private fun EmptyState(title:String,subtitle:String) { Column(Modifier.fillMaxWidth().padding(vertical=36.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) { Icon(Icons.Default.Inbox,null,tint=Muted,modifier=Modifier.size(36.dp)); Text(title,fontWeight=FontWeight.SemiBold); Text(subtitle,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp) } }
+@Composable private fun EmptyState(title:String,subtitle:String) { Column(Modifier.fillMaxWidth().padding(vertical=36.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) { Icon(Icons.Default.Inbox,null,tint=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.size(36.dp)); Text(title,fontWeight=FontWeight.SemiBold); Text(subtitle,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=13.sp) } }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun TransactionDialog(existing:TransactionEntity?,categories:List<String>,onDismiss:()->Unit,onSave:(TransactionEntity)->Unit,onCategory:(String,String)->Unit) {
