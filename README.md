@@ -10,7 +10,8 @@ A modern, offline-first Android expense tracker and budget manager built with Ko
 - Search and filter transaction history
 - Monthly spending reports and category breakdown
 - Persistent local storage with Room (no account or network required)
-- Export transactions as CSV using Android's share sheet
+- Export transactions as CSV to device storage
+- Create and restore complete local JSON backups (transactions, budgets and custom categories)
 - Light and dark themes
 - Minimum Android 8.0 (API 26)
 
