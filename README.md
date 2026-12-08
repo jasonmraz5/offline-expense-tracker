@@ -12,6 +12,7 @@ A modern, offline-first Android expense tracker and budget manager built with Ko
 - Persistent local storage with Room (no account or network required)
 - Export transactions as CSV to device storage
 - Create and restore complete local JSON backups (transactions, budgets and custom categories)
+- Custom gold PeraWise launcher icon (adaptive and legacy Android launchers)
 - Light and dark themes
 - Minimum Android 8.0 (API 26)
 
